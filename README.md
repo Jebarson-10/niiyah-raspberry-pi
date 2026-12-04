@@ -29,7 +29,7 @@ nano .env
 
 Replace `paste_your_key_here` after `GEMINI_API_KEY=` in `.env`. Save with **Ctrl+O**, **Enter**, and **Ctrl+X**. Keep this file local. `.env.example` is the shareable template, and Git ignores `.env`. An exported `GEMINI_API_KEY` takes precedence over `.env`. The app reads `.env` next to the script, so the clone may live in any folder you can write to.
 
-Select your microphone and speaker in the Raspberry Pi desktop audio settings, then run:
+Connect your microphone and speaker. For a Bluetooth speaker, pair it and wait for it to connect in the Pi desktop. Open a terminal in that desktop session as your regular user, then run:
 
 ```bash
 .venv/bin/python geminilive_pi_display.py --check-audio
@@ -37,7 +37,30 @@ Select your microphone and speaker in the Raspberry Pi desktop audio settings, t
 .venv/bin/python geminilive_pi_display.py --windowed
 ```
 
-The audio check opens the microphone and speaker at the app’s requested formats. The API check requests a short audio response from Gemini and works without a microphone or display. Live mode should greet the room and then listen. Remove `--windowed` for fullscreen. The mic pauses during the robot’s spoken turn to reduce speaker feedback.
+Niiyah scans desktop audio and prefers a USB microphone (including a webcam mic) and a Bluetooth speaker when available. It tries the desktop defaults and other available devices if its preferred devices fail to open. Each direction can fall back to PortAudio. The audio check prints which devices opened. The API check requests a short audio response from Gemini and works without a microphone or display. Live mode should greet the room and then listen. Remove `--windowed` for fullscreen. The mic pauses during the robot’s spoken turn to reduce speaker feedback.
+
+### Updating an existing install
+
+Run this once from your existing clone to get automatic device selection.
+
+```bash
+git pull --ff-only
+sudo apt install -y pulseaudio-utils
+.venv/bin/python geminilive_pi_display.py --check-audio
+```
+
+If Niiyah chooses the wrong device, list the sources and sinks that the desktop audio server sees.
+
+```bash
+pactl list short sources
+pactl list short sinks
+```
+
+Use the device names from the second columns with `--mic` and `--speaker`, in either the audio check or live mode. For example, replace both placeholders here with your actual device names.
+
+```bash
+.venv/bin/python geminilive_pi_display.py --check-audio --mic 'SOURCE_NAME' --speaker 'SINK_NAME'
+```
 
 ## Prompt for Codex or ChatGPT on the Pi
 
@@ -49,7 +72,7 @@ The audio check opens the microphone and speaker at the app’s requested format
 | --- | --- |
 | `API key not valid` | Confirm the value in `.env` came from Google AI Studio. Replace a rejected key and rerun `--check-api`. Check for an old exported `GEMINI_API_KEY`. |
 | Model unavailable, permission denied, or quota error | Check the Google project’s Live API access, region, and quota. The default is `gemini-3.1-flash-live-preview`. You can set `GEMINI_MODEL` in `.env` to a compatible audio-output Live model available to your project. |
-| No default input or output device, or unsupported audio format | Plug in and select the correct devices. On the Pi desktop, `wpctl status` shows PipeWire devices. The output needs a device or system audio route that accepts mono 24 kHz PCM. Try the desktop’s default PipeWire route or a USB headset. |
+| USB mic or Bluetooth speaker missing | Check `pactl list short sources` and `pactl list short sinks` in the Pi desktop session. If the speaker is missing, reconnect it in the desktop Bluetooth menu and confirm it appears as an audio output. If `pactl` reports a connection error, run the app from the Pi’s graphical desktop as its logged-in user. |
 | Audio devices open but sound is missing | Confirm the mic and speaker independently. With ALSA utilities installed, try `arecord -D default -f S16_LE -r 16000 -c 1 -d 3 /tmp/niiyah-audio-test.wav` and `aplay -D default /tmp/niiyah-audio-test.wav`. |
 | Display error | Open a terminal in the Pi’s graphical desktop and run `--sim` or `--windowed`. |
 

@@ -5,6 +5,7 @@ import asyncio
 import math
 import os
 import struct
+import sys
 import threading
 import time
 from collections import deque
@@ -13,10 +14,10 @@ from pathlib import Path
 
 import pygame
 
+from niiyah_audio import CHUNK_SIZE, open_audio
+
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_MODEL = "gemini-3.1-flash-live-preview"
-RECEIVE_SAMPLE_RATE = 24000
-CHUNK_SIZE = 1024
 
 
 SYSTEM_PROMPT = """
@@ -197,33 +198,6 @@ def live_config(types):
     )
 
 
-def open_audio(pya, pyaudio, stack):
-    mic = pya.get_default_input_device_info()
-    speaker = pya.get_default_output_device_info()
-    input_stream = None
-    for input_rate in dict.fromkeys((16000, int(mic["defaultSampleRate"]))):
-        try:
-            input_stream = pya.open(
-                format=pyaudio.paInt16, channels=1, rate=input_rate, input=True,
-                input_device_index=mic["index"], frames_per_buffer=CHUNK_SIZE,
-            )
-            break
-        except OSError as error:
-            input_error = error
-    if input_stream is None:
-        raise input_error
-    stack.callback(input_stream.close)
-
-    output_stream = pya.open(
-        format=pyaudio.paInt16, channels=1, rate=RECEIVE_SAMPLE_RATE, output=True,
-        output_device_index=speaker["index"], frames_per_buffer=CHUNK_SIZE,
-    )
-    stack.callback(output_stream.close)
-    print(f"Microphone: {mic['name']} ({input_rate} Hz)")
-    print(f"Speaker: {speaker['name']} ({RECEIVE_SAMPLE_RATE} Hz)")
-    return input_stream, output_stream, input_rate
-
-
 async def audio_io(method, *args, **kwargs):
     # Let a pending PortAudio call finish before the owning stream is closed.
     operation = asyncio.create_task(asyncio.to_thread(method, *args, **kwargs))
@@ -285,15 +259,21 @@ class PiAudioRobot:
                     self.playback.put_nowait(None)
 
     async def play_speaker(self):
+        drain = getattr(self.output_stream, "drain", None)
+        audio_pending = False
         while True:
             data = await self.playback.get()
             if data is None:
+                if drain and audio_pending:
+                    await audio_io(drain)
+                audio_pending = False
                 self.robot_speaking = not self.playback.empty()
                 if not self.robot_speaking:
                     self.state.set_status("LISTENING")
                 continue
             self.state.set_audio_level(pcm16_rms(data))
             await audio_io(self.output_stream.write, data)
+            audio_pending = True
 
     async def run(self):
         await self.session.send_realtime_input(text=WELCOME_REQUEST)
@@ -326,15 +306,13 @@ async def check_api(client, model, types):
             raise RuntimeError("Gemini completed the turn without returning audio.")
 
 
-async def run_live(state, client, model, types, pyaudio, api_key):
+async def run_live(state, client, model, types, api_key, mic_target, speaker_target):
     async with client.aio:
         while True:
             state.set_status("CONNECTING")
             try:
                 with ExitStack() as stack:
-                    pya = pyaudio.PyAudio()
-                    stack.callback(pya.terminate)
-                    input_stream, output_stream, input_rate = open_audio(pya, pyaudio, stack)
+                    input_stream, output_stream, input_rate = open_audio(stack, mic_target, speaker_target)
                     async with client.aio.live.connect(
                         model=model, config=live_config(types),
                     ) as session:
@@ -551,9 +529,14 @@ def run_display(state: DisplayState, windowed: bool = False, sim_mode: bool = Fa
 def main():
     parser = argparse.ArgumentParser(description="Niiyah educational voice robot")
     parser.add_argument("--windowed", action="store_true", help="Start live mode in a window")
+    if sys.platform.startswith("linux"):
+        parser.add_argument("--mic", help="Exact desktop audio source name")
+        parser.add_argument("--speaker", help="Exact desktop audio sink name")
+    else:
+        parser.set_defaults(mic=None, speaker=None)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sim", action="store_true", help="Run the offline display simulator")
-    mode.add_argument("--check-audio", action="store_true", help="Open the default microphone and speaker")
+    mode.add_argument("--check-audio", action="store_true", help="Find and open a microphone and speaker")
     mode.add_argument("--check-api", action="store_true", help="Request a short Gemini Live audio response")
     args = parser.parse_args()
 
@@ -570,13 +553,9 @@ def main():
         return
 
     if args.check_audio:
-        import pyaudio
-
         try:
             with ExitStack() as stack:
-                pya = pyaudio.PyAudio()
-                stack.callback(pya.terminate)
-                open_audio(pya, pyaudio, stack)
+                open_audio(stack, args.mic, args.speaker)
         except OSError as error:
             parser.exit(1, f"Audio check failed: {error}\n")
         print("Audio check passed. Confirm routing with a recording and playback test.")
@@ -607,10 +586,10 @@ def main():
             print(f"Gemini Live check passed. {model} returned audio.")
             return
 
-        import pyaudio
-
         loop = asyncio.new_event_loop()
-        live_task = loop.create_task(run_live(state, client, model, types, pyaudio, api_key))
+        live_task = loop.create_task(
+            run_live(state, client, model, types, api_key, args.mic, args.speaker)
+        )
 
         def robot_thread():
             try:

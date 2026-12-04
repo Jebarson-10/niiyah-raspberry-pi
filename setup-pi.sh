@@ -8,7 +8,7 @@ if ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
 fi
 
 sudo apt update
-sudo apt install -y python3-venv python3-pygame python3-pyaudio fonts-dejavu-core alsa-utils
+sudo apt install -y python3-venv python3-pygame python3-pyaudio fonts-dejavu-core alsa-utils pulseaudio-utils
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -c 'import pygame, pyaudio, dotenv; from google import genai'
