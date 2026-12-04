@@ -73,6 +73,7 @@ Use the device names from the second columns with `--mic` and `--speaker`, in ei
 | `API key not valid` | Confirm the value in `.env` came from Google AI Studio. Replace a rejected key and rerun `--check-api`. Check for an old exported `GEMINI_API_KEY`. |
 | Model unavailable, permission denied, or quota error | Check the Google project’s Live API access, region, and quota. The default is `gemini-3.1-flash-live-preview`. You can set `GEMINI_MODEL` in `.env` to a compatible audio-output Live model available to your project. |
 | USB mic or Bluetooth speaker missing | Check `pactl list short sources` and `pactl list short sinks` in the Pi desktop session. If the speaker is missing, reconnect it in the desktop Bluetooth menu and confirm it appears as an audio output. If `pactl` reports a connection error, run the app from the Pi’s graphical desktop as its logged-in user. |
+| Bluetooth audio stops while captions continue | If desktop playback blocks or fails, Niiyah closes the stalled stream and retries the connection. If the M4 vanishes from `pactl list short sinks` or other apps are also silent, reconnect the speaker in the Pi desktop Bluetooth menu. |
 | Audio devices open but sound is missing | Confirm the mic and speaker independently. With ALSA utilities installed, try `arecord -D default -f S16_LE -r 16000 -c 1 -d 3 /tmp/niiyah-audio-test.wav` and `aplay -D default /tmp/niiyah-audio-test.wav`. |
 | Display error | Open a terminal in the Pi’s graphical desktop and run `--sim` or `--windowed`. |
 

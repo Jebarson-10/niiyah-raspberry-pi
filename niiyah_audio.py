@@ -2,6 +2,7 @@
 
 import ctypes as ct
 import json
+import socket
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -93,6 +94,113 @@ class PulseStream:
 
     def close(self):
         self.audio.library.pa_simple_free(self.handle)
+
+
+DESKTOP_AUDIO_TIMEOUT = 4
+
+
+def send_packet(sock, payload):
+    sock.sendall(len(payload).to_bytes(4, "big") + payload)
+
+
+def read_packet(reader):
+    header = reader.read(4)
+    if len(header) != 4:
+        raise EOFError("desktop audio worker exited")
+    length = int.from_bytes(header, "big")
+    payload = reader.read(length)
+    if len(payload) != length:
+        raise EOFError("desktop audio worker sent an incomplete response")
+    return payload
+
+
+class DesktopAudio:
+    """Keep blocking Linux audio calls in a process that can be restarted."""
+
+    def open(self, name, recording):
+        return DesktopStream(name, recording)
+
+
+class DesktopStream:
+    def __init__(self, name, recording):
+        self.label = "microphone" if recording else "speaker"
+        self.sock, worker_sock = socket.socketpair()
+        self.sock.settimeout(DESKTOP_AUDIO_TIMEOUT)
+        self.reader = self.sock.makefile("rb")
+        self.process = None
+        try:
+            with worker_sock:
+                fd = worker_sock.fileno()
+                self.process = subprocess.Popen(
+                    [sys.executable, __file__, "--pulse-worker", str(fd), name, self.label],
+                    pass_fds=(fd,),
+                )
+            self.response()
+        except (OSError, EOFError) as error:
+            self.close()
+            raise OSError(f"Could not open desktop {self.label}: {error}") from error
+
+    def response(self):
+        reply = read_packet(self.reader)
+        if not reply or reply[0] != 0:
+            raise OSError(reply[1:].decode(errors="replace") or "Audio worker failed")
+        return reply[1:]
+
+    def request(self, action, payload):
+        try:
+            send_packet(self.sock, payload)
+            return self.response()
+        except (OSError, EOFError) as error:
+            self.close()
+            if isinstance(error, TimeoutError):
+                raise OSError(f"Desktop {self.label} timed out while {action}; reopening audio.") from error
+            raise OSError(f"Desktop {self.label} failed while {action}: {error}") from error
+
+    def read(self, frames, exception_on_overflow=False):
+        return self.request("reading", b"R" + frames.to_bytes(4, "big"))
+
+    def write(self, data):
+        self.request("playing", b"W" + data)
+
+    def drain(self):
+        self.request("finishing playback", b"D")
+
+    def close(self):
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.wait()
+            self.process = None
+        self.reader.close()
+        self.sock.close()
+
+
+def pulse_worker(fd, name, recording):
+    with socket.socket(fileno=fd) as sock, sock.makefile("rb") as reader, ExitStack() as stack:
+        try:
+            stream = PulseAudio().open(name, recording)
+            stack.callback(stream.close)
+            send_packet(sock, b"\0")
+            while True:
+                request = read_packet(reader)
+                command, data = request[:1], request[1:]
+                if command == b"R":
+                    send_packet(sock, b"\0" + stream.read(int.from_bytes(data, "big")))
+                    continue
+                if command == b"W":
+                    stream.write(data)
+                elif command == b"D":
+                    stream.drain()
+                else:
+                    raise OSError("Unknown audio worker request")
+                send_packet(sock, b"\0")
+        except EOFError:
+            pass
+        except OSError as error:
+            try:
+                send_packet(sock, b"\1" + str(error).encode())
+            except OSError:
+                pass
 
 
 def pactl(*args):
@@ -188,20 +296,14 @@ def open_portaudio_device(pya, pyaudio, stack, recording):
 
 
 def open_audio(stack, mic_target=None, speaker_target=None):
-    desktop = None
-    desktop_error = None
-    if sys.platform.startswith("linux"):
-        try:
-            desktop = PulseAudio()
-        except OSError as error:
-            desktop_error = error
+    desktop = DesktopAudio() if sys.platform.startswith("linux") else None
 
     pya = None
 
     def select(recording, target):
         nonlocal pya
         label = "Microphone" if recording else "Speaker"
-        error = desktop_error
+        error = None
         if desktop:
             try:
                 stream, name = open_desktop_device(desktop, stack, recording, target)
@@ -232,3 +334,7 @@ def open_audio(stack, mic_target=None, speaker_target=None):
     microphone, input_rate = select(True, mic_target)
     speaker, _ = select(False, speaker_target)
     return microphone, speaker, input_rate
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--pulse-worker"]:
+    pulse_worker(int(sys.argv[2]), sys.argv[3], sys.argv[4] == "microphone")

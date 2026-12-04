@@ -199,7 +199,7 @@ def live_config(types):
 
 
 async def audio_io(method, *args, **kwargs):
-    # Let a pending PortAudio call finish before the owning stream is closed.
+    # Let a pending audio call finish before closing its stream.
     operation = asyncio.create_task(asyncio.to_thread(method, *args, **kwargs))
     try:
         return await asyncio.shield(operation)
