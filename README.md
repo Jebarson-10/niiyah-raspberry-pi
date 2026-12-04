@@ -15,7 +15,7 @@ bash setup-pi.sh
 .venv/bin/python geminilive_pi_display.py --sim
 ```
 
-The setup script installs Pygame and PyAudio from Raspberry Pi OS packages and installs the Gemini dependencies in a virtual environment. The simulator opens in a window. Press **F11** to toggle fullscreen and **Q** or **Esc** to quit.
+The setup script installs Pygame and PyAudio from Raspberry Pi OS packages and makes those modules available inside `.venv`, and installs the Gemini SDK, dotenv, and PocketSphinx with its English wake-word model there. To install and verify all dependencies without launching the robot, run `bash setup-pi.sh`. The simulator opens in a window. Press **F11** to toggle fullscreen and **Q** or **Esc** to quit.
 
 ### Add your Gemini key and run live
 

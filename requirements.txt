@@ -1,2 +1,6 @@
 google-genai==2.34.0
 python-dotenv==1.2.1
+pocketsphinx==5.1.1
+# setup-pi.sh supplies these native modules from Raspberry Pi OS.
+pygame>=2.1,<3
+PyAudio>=0.2.13,<0.3
