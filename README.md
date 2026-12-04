@@ -37,7 +37,7 @@ Connect your microphone and speaker. For a Bluetooth speaker, pair it and wait f
 .venv/bin/python geminilive_pi_display.py --windowed
 ```
 
-Niiyah scans desktop audio and prefers a USB microphone (including a webcam mic) and a Bluetooth speaker when available. It tries the desktop defaults and other available devices if its preferred devices fail to open. Each direction can fall back to PortAudio. The audio check prints which devices opened. The API check requests a short audio response from Gemini and works without a microphone or display. Live mode should greet the room and then listen. Remove `--windowed` for fullscreen. The mic pauses during the robot’s spoken turn to reduce speaker feedback.
+Niiyah scans desktop audio and prefers a USB microphone (including a webcam mic) and a Bluetooth speaker when available. It tries the desktop defaults and other available devices if its preferred devices fail to open. Each direction can fall back to PortAudio. The audio check prints which devices opened. The API check requests a short audio response from Gemini and works without a microphone or display. Live mode starts quietly. Say **Hi Nia** or **Hey Nia**, wait for **LISTENING**, and ask one question. Pause briefly to finish. After the entire answer plays, the display prompts you to say the wake phrase again. Standby detection runs locally with PocketSphinx. If you stay silent for eight seconds after activation, Niiyah returns to standby. Remove `--windowed` for fullscreen. The mic pauses during the robot’s spoken turn to reduce speaker feedback.
 
 ### Updating an existing install
 
@@ -64,7 +64,7 @@ Use the device names from the second columns with `--mic` and `--speaker`, in ei
 
 ## Prompt for Codex or ChatGPT on the Pi
 
-> Set up Niiyah from this repository on my Raspberry Pi. Check my Raspberry Pi OS version, CPU architecture, and desktop session, then follow the Raspberry Pi setup above. Run the offline simulator and the audio and Gemini checks. If a key is missing, tell me where to enter it on the Pi. Keep the key out of chat, command output, and Git. Confirm that the welcome plays and that a spoken question gets an audible response.
+> Set up Niiyah from this repository on my Raspberry Pi. Check my Raspberry Pi OS version, CPU architecture, and desktop session, then follow the Raspberry Pi setup above. Run the offline simulator and the audio and Gemini checks. If a key is missing, tell me where to enter it on the Pi. Keep the key out of chat, command output, and Git. Confirm that saying Hi Nia activates one question and that standby resumes after the spoken answer.
 
 ## Troubleshooting
 

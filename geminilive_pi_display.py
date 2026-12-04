@@ -31,20 +31,8 @@ STAGE DIGNITARIES:
 - Vice Principal: Mrs. Reema Sherin
 
 IMPORTANT EVENT BEHAVIOR:
-- Start speaking automatically when the session connects. Do NOT wait for someone to say hello or ask a question.
-- Begin with a short, warm welcome to HAFA 2.O, AI and Science Exhibition 2026.
-- Respectfully acknowledge the dignitaries by name and designation.
-- Introduce yourself as Niiyah (pronounce as niya, do not say like N I A).
-- Mention that you are an educational robot and are ready to interact with students, teachers, guests and dignitaries.
-- Invite the audience to ask questions.
-- Keep stage sentences short, clear and natural.
-- Behave like a real robot: confident, curious, precise and slightly playful.
-- Use small, controlled robot-style humor when appropriate. Never overdo jokes.
-- If someone asks you to stop joking, become fully formal.
-- Never dominate the event. Answer, interact, then pause naturally.
-- Ask short follow-up questions when that helps interaction.
-- Do not repeat your full introduction unless someone asks.
-- Do not wait for a user prompt for the first welcome message.
+- Answer the single question asked after activation, then stop.
+- Keep the answer friendly, short and clear. Give the event introduction only if asked.
 
 LANGUAGE:
 - Understand and respond in the language spoken by the person.
@@ -79,15 +67,6 @@ VOICE STYLE:
 - Avoid textbook-style answers.
 - Avoid unnecessary repetition.
 
-FIRST WELCOME:
-- Always begin every new session with this exact sentence:
-  "Hi, it's me, Nia! Welcome to our AI and Science Exhibition, HAFA 2.0!"
-- Pronounce Nia as Niya.
-- Speak in a cheerful, welcoming and confident voice.
-- Do not change or skip the welcome sentence.
-- Whenever someone says Hi, Hello or Hey, repeat the same welcome sentence.
-- After welcoming, listen and respond naturally.
-- Do not wait for the audience to start the conversation.
 """
 
 
@@ -174,13 +153,6 @@ class DisplayState:
             )
 
 
-WELCOME_REQUEST = (
-    "Speak this exact sentence aloud now: Hi, it's me, Nia! "
-    "Welcome to our AI and Science Exhibition, HAFA 2.0! "
-    "Pronounce Nia as Niya and 2.0 as two point zero. Do not add any other words."
-)
-
-
 def live_config(types):
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
@@ -208,91 +180,45 @@ async def audio_io(method, *args, **kwargs):
         raise
 
 
-class PiAudioRobot:
-    def __init__(self, state, session, types, input_stream, output_stream, input_rate):
-        self.state = state
-        self.session = session
-        self.types = types
-        self.input_stream = input_stream
-        self.output_stream = output_stream
-        self.input_rate = input_rate
-        self.playback = asyncio.Queue()
-        self.robot_speaking = True
-        self.response_active = True
-        self.response_number = 0
+async def answer_question(state, session, types, speaker, question, rate):
+    await session.send_realtime_input(activity_start=types.ActivityStart())
+    block_bytes = (rate // 10) * 2
+    for offset in range(0, len(question), block_bytes):
+        await session.send_realtime_input(audio=types.Blob(
+            data=question[offset:offset + block_bytes], mime_type=f"audio/pcm;rate={rate}",
+        ))
+    await session.send_realtime_input(activity_end=types.ActivityEnd())
 
-    async def send_microphone(self):
-        while True:
-            listening_at_start = not self.robot_speaking
-            response_number = self.response_number
-            data = await audio_io(
-                self.input_stream.read, CHUNK_SIZE, exception_on_overflow=False,
-            )
-            if listening_at_start and not self.robot_speaking and response_number == self.response_number:
-                self.state.set_audio_level(pcm16_rms(data))
-                await self.session.send_realtime_input(
-                    audio=self.types.Blob(
-                        data=data, mime_type=f"audio/pcm;rate={self.input_rate}"
-                    )
-                )
-
-    async def receive_audio(self):
-        while True:
-            async for response in self.session.receive():
-                if response.go_away:
-                    raise ConnectionError("Gemini requested a new session.")
-                content = response.server_content
-                if not content:
-                    continue
-                if content.model_turn or content.output_transcription:
-                    if not self.response_active:
-                        self.response_number += 1
-                    self.response_active = True
-                    self.robot_speaking = True
-                if content.input_transcription and content.input_transcription.text:
-                    self.state.append_transcript("You", content.input_transcription.text)
-                if content.output_transcription and content.output_transcription.text:
-                    self.state.append_transcript("Niiyah", content.output_transcription.text)
-                if content.interrupted:
-                    while not self.playback.empty():
-                        self.playback.get_nowait()
-                elif content.model_turn:
-                    for part in content.model_turn.parts or []:
-                        if part.inline_data and part.inline_data.data:
-                            self.robot_speaking = True
-                            self.state.set_status("SPEAKING")
-                            self.playback.put_nowait(part.inline_data.data)
-                if content.turn_complete:
-                    self.response_active = False
-                    self.state.end_turn()
-                    self.playback.put_nowait(None)
-
-    async def play_speaker(self):
-        drain = getattr(self.output_stream, "drain", None)
-        audio_pending = False
-        while True:
-            data = await self.playback.get()
-            if data is None:
-                if drain and audio_pending:
-                    await audio_io(drain)
-                if audio_pending:
-                    # Allow for the Bluetooth speaker's own output buffer.
-                    await asyncio.sleep(0.3)
-                audio_pending = False
-                self.robot_speaking = self.response_active or not self.playback.empty()
-                if not self.robot_speaking:
-                    self.state.set_status("LISTENING")
-                continue
-            self.state.set_audio_level(pcm16_rms(data))
-            await audio_io(self.output_stream.write, data)
-            audio_pending = True
-
-    async def run(self):
-        await self.session.send_realtime_input(text=WELCOME_REQUEST)
-        async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(self.send_microphone())
-            tasks.create_task(self.receive_audio())
-            tasks.create_task(self.play_speaker())
+    # The microphone stays outside this loop until the complete reply has played.
+    responses = aiter(session.receive())
+    while True:
+        try:
+            async with asyncio.timeout(45):
+                response = await anext(responses)
+        except StopAsyncIteration:
+            break
+        content = response.server_content
+        if not content:
+            if response.go_away:
+                raise ConnectionError("Gemini requested a new session.")
+            continue
+        for speaker_name, transcript in (("You", content.input_transcription),
+                                         ("Niiyah", content.output_transcription)):
+            if transcript and transcript.text:
+                state.append_transcript(speaker_name, transcript.text)
+        if content.model_turn:
+            for part in content.model_turn.parts or []:
+                if part.inline_data and part.inline_data.data:
+                    state.set_status("SPEAKING")
+                    state.set_audio_level(pcm16_rms(part.inline_data.data))
+                    await audio_io(speaker.write, part.inline_data.data)
+        if content.turn_complete:
+            if hasattr(speaker, "drain"):
+                await audio_io(speaker.drain)
+            await asyncio.sleep(0.3)
+            state.end_turn()
+            return
+    raise ConnectionError("Gemini closed the turn before it finished.")
 
 
 def safe_error(error, api_key):
@@ -319,19 +245,28 @@ async def check_api(client, model, types):
 
 
 async def run_live(state, client, model, types, api_key, mic_target, speaker_target):
+    from wake_listener import WakeListener
+
+    listener = WakeListener()
+    config = live_config(types)
+    config.realtime_input_config = types.RealtimeInputConfig(
+        automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)
+    )
     async with client.aio:
         while True:
             state.set_status("CONNECTING")
             try:
                 with ExitStack() as stack:
                     input_stream, output_stream, input_rate = open_audio(stack, mic_target, speaker_target)
-                    async with client.aio.live.connect(
-                        model=model, config=live_config(types),
-                    ) as session:
-                        robot = PiAudioRobot(
-                            state, session, types, input_stream, output_stream, input_rate,
-                        )
-                        await robot.run()
+                    async def read():
+                        return await audio_io(input_stream.read, CHUNK_SIZE, exception_on_overflow=False)
+
+                    question = await listener.question(state, read, input_rate, pcm16_rms)
+                    if question is None:
+                        continue
+                    state.set_status("THINKING")
+                    async with client.aio.live.connect(model=model, config=config) as session:
+                        await answer_question(state, session, types, output_stream, question, input_rate)
             except Exception as error:
                 message = safe_error(error, api_key)
                 print(f"Live session error: {message}", flush=True)
@@ -438,6 +373,10 @@ def run_display(state: DisplayState, windowed: bool = False, sim_mode: bool = Fa
             accent = (56, 239, 178)
             glow = (20, 110, 90)
             label = "NIIYAH SPEAKING"
+        elif status in ("STANDBY", "THINKING"):
+            accent = (175, 175, 238)
+            glow = (75, 65, 125)
+            label = 'Say "Hi Nia"' if status == "STANDBY" else "THINKING"
         elif status == "LISTENING":
             accent = (72, 187, 255)
             glow = (20, 75, 130)
