@@ -218,13 +218,17 @@ class PiAudioRobot:
         self.input_rate = input_rate
         self.playback = asyncio.Queue()
         self.robot_speaking = True
+        self.response_active = True
+        self.response_number = 0
 
     async def send_microphone(self):
         while True:
+            listening_at_start = not self.robot_speaking
+            response_number = self.response_number
             data = await audio_io(
                 self.input_stream.read, CHUNK_SIZE, exception_on_overflow=False,
             )
-            if not self.robot_speaking:
+            if listening_at_start and not self.robot_speaking and response_number == self.response_number:
                 self.state.set_audio_level(pcm16_rms(data))
                 await self.session.send_realtime_input(
                     audio=self.types.Blob(
@@ -240,6 +244,11 @@ class PiAudioRobot:
                 content = response.server_content
                 if not content:
                     continue
+                if content.model_turn or content.output_transcription:
+                    if not self.response_active:
+                        self.response_number += 1
+                    self.response_active = True
+                    self.robot_speaking = True
                 if content.input_transcription and content.input_transcription.text:
                     self.state.append_transcript("You", content.input_transcription.text)
                 if content.output_transcription and content.output_transcription.text:
@@ -247,7 +256,6 @@ class PiAudioRobot:
                 if content.interrupted:
                     while not self.playback.empty():
                         self.playback.get_nowait()
-                    self.playback.put_nowait(None)
                 elif content.model_turn:
                     for part in content.model_turn.parts or []:
                         if part.inline_data and part.inline_data.data:
@@ -255,6 +263,7 @@ class PiAudioRobot:
                             self.state.set_status("SPEAKING")
                             self.playback.put_nowait(part.inline_data.data)
                 if content.turn_complete:
+                    self.response_active = False
                     self.state.end_turn()
                     self.playback.put_nowait(None)
 
@@ -266,8 +275,11 @@ class PiAudioRobot:
             if data is None:
                 if drain and audio_pending:
                     await audio_io(drain)
+                if audio_pending:
+                    # Allow for the Bluetooth speaker's own output buffer.
+                    await asyncio.sleep(0.3)
                 audio_pending = False
-                self.robot_speaking = not self.playback.empty()
+                self.robot_speaking = self.response_active or not self.playback.empty()
                 if not self.robot_speaking:
                     self.state.set_status("LISTENING")
                 continue

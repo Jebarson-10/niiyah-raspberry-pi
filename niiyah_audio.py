@@ -57,8 +57,12 @@ class PulseAudio:
     def open(self, name, recording):
         rate = INPUT_RATE if recording else OUTPUT_RATE
         spec = SampleSpec(PA_SAMPLE_S16LE, rate, 1)
-        # Keep capture and playback buffers short for a responsive conversation.
-        attrs = BufferAttr(PA_BUFFER_DEFAULT, rate * 2 // 10, 0, PA_BUFFER_DEFAULT, CHUNK_SIZE * 2)
+        # Let the server prebuffer again after a gap between Gemini packets.
+        # A zero prebuffer keeps the playback timeline moving during underruns.
+        attrs = BufferAttr(
+            PA_BUFFER_DEFAULT, rate * 2 // 3, PA_BUFFER_DEFAULT,
+            PA_BUFFER_DEFAULT, CHUNK_SIZE * 2,
+        )
         error = ct.c_int()
         handle = self.library.pa_simple_new(
             None, b"Niiyah", PA_STREAM_RECORD if recording else PA_STREAM_PLAYBACK,
@@ -160,7 +164,11 @@ class DesktopStream:
         return self.request("reading", b"R" + frames.to_bytes(4, "big"))
 
     def write(self, data):
-        self.request("playing", b"W" + data)
+        # Apply the stall deadline to 100 ms of PCM at a time. A large model
+        # response can legitimately take several seconds to play.
+        block_bytes = OUTPUT_RATE * 2 // 10
+        for start in range(0, len(data), block_bytes):
+            self.request("playing", b"W" + data[start:start + block_bytes])
 
     def drain(self):
         self.request("finishing playback", b"D")
