@@ -41,13 +41,13 @@ Niiyah scans desktop audio and prefers a USB microphone (including a webcam mic)
 
 ### Updating an existing install
 
-Run this once from your existing clone to get automatic device selection.
+Connect the USB camera and Bluetooth speaker first. In a terminal on the Pi desktop, run this from inside your existing clone:
 
 ```bash
-git pull --ff-only
-sudo apt install -y pulseaudio-utils
-.venv/bin/python geminilive_pi_display.py --check-audio
+git pull --ff-only && bash setup-pi.sh --run
 ```
+
+This updates the clone, installs the dependencies, prints the microphone and speaker it opened, and starts live mode in a window if the audio check passes. Live mode reads the key from your existing `.env` or `GEMINI_API_KEY` environment variable. If you need to configure it, follow [Add your Gemini key and run live](#add-your-gemini-key-and-run-live).
 
 If Niiyah chooses the wrong device, list the sources and sinks that the desktop audio server sees.
 
