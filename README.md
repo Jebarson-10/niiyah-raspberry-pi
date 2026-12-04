@@ -1,0 +1,56 @@
+# Niiyah on Raspberry Pi
+
+Niiyah is the educational voice robot from Nirmal Bethany School’s HAFA 2.0 exhibition. Gemini Live handles the conversation. Pygame displays an animated face and live captions. Live mode sends microphone audio to Google Gemini. The simulator runs locally with a scripted conversation.
+
+## Raspberry Pi setup
+
+Use a Raspberry Pi 5 with **64-bit Raspberry Pi OS Desktop** (Bookworm or Trixie), an internet connection, a display, and a working microphone and speaker. A USB microphone and an HDMI display with speakers or a USB headset are practical options. Other 64-bit Pi models running the same desktop OS may work if they meet these requirements. Run the display from a terminal in the Pi’s desktop session. Raspberry Pi OS Lite and an SSH-only session need a graphical session to show the display.
+
+```bash
+sudo apt update
+sudo apt install -y git
+git clone https://github.com/Jebarson-10/niiyah-raspberry-pi.git
+cd niiyah-raspberry-pi
+bash setup-pi.sh
+.venv/bin/python geminilive_pi_display.py --sim
+```
+
+The setup script installs Pygame and PyAudio from Raspberry Pi OS packages and installs the Gemini dependencies in a virtual environment. The simulator opens in a window. Press **F11** to toggle fullscreen and **Q** or **Esc** to quit.
+
+### Add your Gemini key and run live
+
+Create a Gemini authorization API key in [Google AI Studio](https://aistudio.google.com/apikey), or use a valid key you received privately. In the cloned folder, run:
+
+```bash
+if [ ! -e .env ]; then (umask 077; cp .env.example .env); fi
+chmod 600 .env
+nano .env
+```
+
+Replace `paste_your_key_here` after `GEMINI_API_KEY=` in `.env`. Save with **Ctrl+O**, **Enter**, and **Ctrl+X**. Keep this file local. `.env.example` is the shareable template, and Git ignores `.env`. An exported `GEMINI_API_KEY` takes precedence over `.env`. The app reads `.env` next to the script, so the clone may live in any folder you can write to.
+
+Select your microphone and speaker in the Raspberry Pi desktop audio settings, then run:
+
+```bash
+.venv/bin/python geminilive_pi_display.py --check-audio
+.venv/bin/python geminilive_pi_display.py --check-api
+.venv/bin/python geminilive_pi_display.py --windowed
+```
+
+The audio check opens the microphone and speaker at the app’s requested formats. The API check requests a short audio response from Gemini and works without a microphone or display. Live mode should greet the room and then listen. Remove `--windowed` for fullscreen. The mic pauses during the robot’s spoken turn to reduce speaker feedback.
+
+## Prompt for Codex or ChatGPT on the Pi
+
+> Set up Niiyah from this repository on my Raspberry Pi. Check my Raspberry Pi OS version, CPU architecture, and desktop session, then follow the Raspberry Pi setup above. Run the offline simulator and the audio and Gemini checks. If a key is missing, tell me where to enter it on the Pi. Keep the key out of chat, command output, and Git. Confirm that the welcome plays and that a spoken question gets an audible response.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `API key not valid` | Confirm the value in `.env` came from Google AI Studio. Replace a rejected key and rerun `--check-api`. Check for an old exported `GEMINI_API_KEY`. |
+| Model unavailable, permission denied, or quota error | Check the Google project’s Live API access, region, and quota. The default is `gemini-3.1-flash-live-preview`. You can set `GEMINI_MODEL` in `.env` to a compatible audio-output Live model available to your project. |
+| No default input or output device, or unsupported audio format | Plug in and select the correct devices. On the Pi desktop, `wpctl status` shows PipeWire devices. The output needs a device or system audio route that accepts mono 24 kHz PCM. Try the desktop’s default PipeWire route or a USB headset. |
+| Audio devices open but sound is missing | Confirm the mic and speaker independently. With ALSA utilities installed, try `arecord -D default -f S16_LE -r 16000 -c 1 -d 3 /tmp/niiyah-audio-test.wav` and `aplay -D default /tmp/niiyah-audio-test.wav`. |
+| Display error | Open a terminal in the Pi’s graphical desktop and run `--sim` or `--windowed`. |
+
+For API details see the [Gemini Live guide](https://ai.google.dev/gemini-api/docs/live-guide). For Python environment and audio setup see the [Raspberry Pi OS documentation](https://www.raspberrypi.com/documentation/computers/os.html).
