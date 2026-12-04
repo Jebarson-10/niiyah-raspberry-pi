@@ -180,7 +180,7 @@ async def audio_io(method, *args, **kwargs):
         raise
 
 
-async def answer_question(state, session, types, speaker, question, rate):
+async def answer_question(state, session, types, speaker, question, rate, playing):
     await session.send_realtime_input(activity_start=types.ActivityStart())
     block_bytes = (rate // 10) * 2
     for offset in range(0, len(question), block_bytes):
@@ -189,7 +189,6 @@ async def answer_question(state, session, types, speaker, question, rate):
         ))
     await session.send_realtime_input(activity_end=types.ActivityEnd())
 
-    # The microphone stays outside this loop until the complete reply has played.
     responses = aiter(session.receive())
     while True:
         try:
@@ -211,7 +210,11 @@ async def answer_question(state, session, types, speaker, question, rate):
                 if part.inline_data and part.inline_data.data:
                     state.set_status("SPEAKING")
                     state.set_audio_level(pcm16_rms(part.inline_data.data))
-                    await audio_io(speaker.write, part.inline_data.data)
+                    playing.set()
+                    data = part.inline_data.data
+                    # A short write also bounds cancellation latency on PortAudio.
+                    for offset in range(0, len(data), 4800):
+                        await audio_io(speaker.write, data[offset:offset + 4800])
         if content.turn_complete:
             if hasattr(speaker, "drain"):
                 await audio_io(speaker.drain)
@@ -219,6 +222,27 @@ async def answer_question(state, session, types, speaker, question, rate):
             state.end_turn()
             return
     raise ConnectionError("Gemini closed the turn before it finished.")
+
+
+async def interruptible_answer(state, session, types, speaker, question, rate, stop_listener, read):
+    playing = asyncio.Event()
+    answer = asyncio.create_task(answer_question(state, session, types, speaker, question, rate, playing))
+    stop = asyncio.create_task(stop_listener.wait_keyword(read, rate, pcm16_rms, playing))
+    try:
+        done, _ = await asyncio.wait((answer, stop), return_when=asyncio.FIRST_COMPLETED)
+        if answer in done:
+            await answer
+        else:
+            await stop
+            answer.cancel()
+            # Drop pending Bluetooth playback even if the audio worker is draining.
+            if hasattr(speaker, "abort"):
+                speaker.abort()
+            state.end_turn()
+    finally:
+        for task in (answer, stop):
+            task.cancel()
+        await asyncio.gather(answer, stop, return_exceptions=True)
 
 
 def safe_error(error, api_key):
@@ -248,6 +272,7 @@ async def run_live(state, client, model, types, api_key, mic_target, speaker_tar
     from wake_listener import WakeListener
 
     listener = WakeListener()
+    stop_listener = WakeListener(stop=True)
     config = live_config(types)
     config.realtime_input_config = types.RealtimeInputConfig(
         automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)
@@ -266,7 +291,9 @@ async def run_live(state, client, model, types, api_key, mic_target, speaker_tar
                         continue
                     state.set_status("THINKING")
                     async with client.aio.live.connect(model=model, config=config) as session:
-                        await answer_question(state, session, types, output_stream, question, input_rate)
+                        await interruptible_answer(
+                            state, session, types, output_stream, question, input_rate, stop_listener, read,
+                        )
             except Exception as error:
                 message = safe_error(error, api_key)
                 print(f"Live session error: {message}", flush=True)
@@ -372,7 +399,7 @@ def run_display(state: DisplayState, windowed: bool = False, sim_mode: bool = Fa
         if status == "SPEAKING":
             accent = (56, 239, 178)
             glow = (20, 110, 90)
-            label = "NIIYAH SPEAKING"
+            label = 'SPEAKING | Say "stop"'
         elif status in ("STANDBY", "THINKING"):
             accent = (175, 175, 238)
             glow = (75, 65, 125)

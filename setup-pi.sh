@@ -17,7 +17,7 @@ sudo apt install -y python3-venv python3-pygame python3-pyaudio fonts-dejavu-cor
 /usr/bin/python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -c 'import pygame, pyaudio, dotenv, pocketsphinx; from google import genai; from niiyah_audio import PulseAudio; PulseAudio()'
-.venv/bin/python -c 'from wake_listener import WakeListener; WakeListener()'
+.venv/bin/python -c 'from wake_listener import WakeListener; WakeListener(); WakeListener(stop=True)'
 if [[ ${1:-} == --run ]]; then
     .venv/bin/python geminilive_pi_display.py --check-audio
     exec .venv/bin/python geminilive_pi_display.py --windowed

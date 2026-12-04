@@ -173,6 +173,12 @@ class DesktopStream:
     def drain(self):
         self.request("finishing playback", b"D")
 
+    def abort(self):
+        # The request thread owns the socket. Killing its peer wakes any blocked call.
+        process = self.process
+        if process is not None and process.poll() is None:
+            process.kill()
+
     def close(self):
         if self.process is not None:
             if self.process.poll() is None:
